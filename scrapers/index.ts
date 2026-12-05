@@ -1,3 +1,4 @@
+import unbrowse from './services/unbrowse';
 import scrapingAnt from './services/scrapingant';
 import scrapingRobot from './services/scrapingrobot';
 import serpapi from './services/serpapi';
@@ -11,6 +12,7 @@ import hasdata from './services/hasdata';
 import crazyserp from './services/crazyserp';
 
 export default [
+   unbrowse,
    scrapingRobot,
    scrapingAnt,
    serpapi,

@@ -44,8 +44,14 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
    const paginationLimitOptions: SelectionOption[] = Array.from({ length: 10 }, (_, i) => (
       { label: `${i + 1} Page${i > 0 ? 's' : ''}`, value: String(i + 1) }
    ));
-   const allScrapers: SelectionOption[] = settings.available_scrapers ? settings.available_scrapers : [];
+   const allScrapers = settings.available_scrapers ? settings.available_scrapers : [];
    const scraperOptions: SelectionOption[] = [{ label: 'None', value: 'none' }, ...allScrapers];
+   const selectedScraper = allScrapers.find((scraper) => scraper.value === settings.scraper_type);
+   const needsApiKey = !!settings.scraper_type
+      && settings.scraper_type !== 'none'
+      && settings.scraper_type !== 'proxy'
+      && settings.scraper_type !== 'unbrowse'
+      && selectedScraper?.requiresApiKey !== false;
    const labelStyle = 'mb-2 font-semibold inline-block text-sm text-gray-700 capitalize';
 
    return (
@@ -64,7 +70,7 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
             minWidth={220}
             />
          </div>
-         {settings.scraper_type !== 'none' && settings.scraper_type !== 'proxy' && (
+         {needsApiKey && (
             <div className="settings__section__secret mb-5">
                <SecretField
                label='Scraper API Key or Token'
@@ -73,6 +79,21 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                hasError={settingsError?.type === 'no_api_key'}
                onChange={(value:string) => updateSettings('scaping_api', value)}
                />
+            </div>
+         )}
+         {settings.scraper_type === 'unbrowse' && (
+            <div className="settings__section__input mb-5">
+               <label className={labelStyle}>Unbrowse node URL</label>
+               <input
+                  className="w-full p-2 border border-gray-200 rounded mb-1 text-xs focus:outline-none focus:border-blue-200"
+                  value={settings.unbrowse_url || ''}
+                  placeholder="http://127.0.0.1:7788"
+                  onChange={(event) => updateSettings('unbrowse_url', event.target.value)}
+               />
+               <small className="text-gray-500 pt-2 block">
+                  No API key. Leave blank to use UNBROWSE_URL or http://127.0.0.1:7788.
+                  A local agent token, if the node requires one, goes in UNBROWSE_AGENT_TOKEN.
+               </small>
             </div>
          )}
          {settings.scraper_type === 'proxy' && (
