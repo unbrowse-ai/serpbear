@@ -91,8 +91,6 @@ type DomainSettings = {
 
 type SettingsType = {
    scraper_type: string,
-   scaping_api?: string,
-   proxy?: string,
    notification_interval: string,
    notification_email: string,
    notification_email_from: string,
@@ -111,7 +109,7 @@ type SettingsType = {
    failed_queue?: string[]
    version?: string,
    screenshot_key?: string,
-   /** Local Unbrowse node origin. Empty uses UNBROWSE_URL or http://127.0.0.1:7788. */
+   /** Local Unbrowse node origin. Empty uses UNBROWSE_NODE, UNBROWSE_URL, or http://127.0.0.1:7788. */
    unbrowse_url?: string,
    search_console: boolean,
    search_console_client_email: string,
@@ -253,37 +251,13 @@ type ScraperPagination = {
 }
 
 interface ScraperSettings {
-   /** A Unique ID for the Scraper. eg: myScraper */
-   id:string,
-   /** The Name of the Scraper */
-   name:string,
-   /** The Website address of the Scraper */
-   website:string,
-   /** The result object's key that contains the results of the scraped data. For example,
-    * if your scraper API the data like this `{scraped:[item1,item2..]}` the resultObjectKey should be "scraped" */
-   resultObjectKey: string,
-   /** If the Scraper allows setting a precise location or allows city level scraping set this to true. */
+   id: string,
+   name: string,
+   website: string,
    allowsCity?: boolean,
-   /** Paid scraper keys. Unbrowse is a local node and does not need one. Defaults to true. */
    requiresApiKey?: boolean,
-   /** Pass the whole JSON response to serpExtractor instead of resultObjectKey. */
-   useFullResponse?: boolean,
-   /** POST /v1/do can answer how:"working" with an ask token. Follow it until the result is ready. */
-   pollWhileWorking?: boolean,
-   /** Per-request timeout. Learning a route can take minutes. */
    timeoutMs?: number,
-   /** Whether this scraper API handles its own pagination (e.g. num=100) and should bypass the app's pagination logic */
-   nativePagination?: boolean,
-   /** Set your own custom HTTP header properties when making the scraper API request.
-    * The function should return an object that contains all the header properties you want to pass to API request's header.
-    * Example: `{'Cache-Control': 'max-age=0', 'Content-Type': 'application/json'}` */
-   headers?(keyword:KeywordType, settings: SettingsType): Object,
-   /** Construct the API URL for scraping the data through your Scraper's API */
-   scrapeURL?(keyword:KeywordType, settings:SettingsType, countries:countryData, pagination?: ScraperPagination): string,
-   /** When set, the client POSTs this JSON body to scrapeURL instead of GET. */
-   scrapeBody?(keyword:KeywordType, settings:SettingsType, countries:countryData, pagination?: ScraperPagination): string | Record<string, unknown>,
-   /** Extra headers for a POST body. Used to sign a request to a local Unbrowse node. */
-   signHeaders?(url: string, body: string): Promise<Record<string, string>>,
-   /** Custom function to extract the serp result from the scraped data. The extracted data should be @return {scraperExtractedItem[]} */
-   serpExtractor?(content:string): scraperExtractedItem[],
+   scrapeURL(keyword: KeywordType, settings: SettingsType, countries: countryData, pagination?: ScraperPagination): string,
+   scrapeBody(keyword: KeywordType, settings: SettingsType, countries: countryData, pagination?: ScraperPagination): Record<string, unknown>,
+   serpExtractor(content: string | Record<string, unknown>): scraperExtractedItem[],
 }

@@ -64,8 +64,7 @@ export const dummyKeywords = [
 ];
 
 export const dummySettings = {
-   scaping_api: '',
-   scraper_type: 'none',
+   scraper_type: 'unbrowse',
    notification_interval: 'never',
    notification_email: '',
    notification_email_from: '',
@@ -77,6 +76,6 @@ export const dummySettings = {
    scrape_retry: false,
    search_console_integrated: false,
    screenshot_key: '',
-   available_scrapers: [],
+   available_scrapers: [{ label: 'Unbrowse (free, local)', value: 'unbrowse', allowsCity: false, requiresApiKey: false }],
    failed_queue: [],
 };
