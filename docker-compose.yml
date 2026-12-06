@@ -13,6 +13,9 @@ services:
       - APIKEY=${APIKEY}
       - SESSION_DURATION=${SESSION_DURATION:-24}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      # Optional local Unbrowse node. 127.0.0.1 inside the container is not the host's node.
+      - UNBROWSE_URL=${UNBROWSE_URL:-}
+      - UNBROWSE_AGENT_TOKEN=${UNBROWSE_AGENT_TOKEN:-}
       # Optional: Google Search Console integration
       - SEARCH_CONSOLE_CLIENT_EMAIL=${SEARCH_CONSOLE_CLIENT_EMAIL:-}
       - SEARCH_CONSOLE_PRIVATE_KEY=${SEARCH_CONSOLE_PRIVATE_KEY:-}

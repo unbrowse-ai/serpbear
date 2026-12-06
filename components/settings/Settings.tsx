@@ -74,7 +74,12 @@ const Settings = ({ closeSettings }:SettingsProps) => {
          }
       }
 
-      if (scraper_type !== 'proxy' && scraper_type !== 'none' && !scaping_api) {
+      const selectedScraper = settings.available_scrapers?.find((scraper) => scraper.value === scraper_type);
+      const needsApiKey = scraper_type !== 'proxy'
+         && scraper_type !== 'none'
+         && scraper_type !== 'unbrowse'
+         && selectedScraper?.requiresApiKey !== false;
+      if (needsApiKey && !scaping_api) {
          error = { type: 'no_api_key', msg: 'Insert a Valid API Key or Token for the Scraper Service.' };
       }
 

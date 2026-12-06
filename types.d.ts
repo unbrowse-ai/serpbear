@@ -101,7 +101,7 @@ type SettingsType = {
    smtp_port: string,
    smtp_username?: string,
    smtp_password?: string,
-   available_scrapers?: { label: string, value: string, allowsCity?: boolean }[],
+   available_scrapers?: { label: string, value: string, allowsCity?: boolean, requiresApiKey?: boolean }[],
    scrape_interval?: string,
    scrape_delay?: string,
    scrape_retry?: boolean,
@@ -111,6 +111,8 @@ type SettingsType = {
    failed_queue?: string[]
    version?: string,
    screenshot_key?: string,
+   /** Local Unbrowse node origin. Empty uses UNBROWSE_URL or http://127.0.0.1:7788. */
+   unbrowse_url?: string,
    search_console: boolean,
    search_console_client_email: string,
    search_console_private_key: string,
@@ -262,6 +264,14 @@ interface ScraperSettings {
    resultObjectKey: string,
    /** If the Scraper allows setting a precise location or allows city level scraping set this to true. */
    allowsCity?: boolean,
+   /** Paid scraper keys. Unbrowse is a local node and does not need one. Defaults to true. */
+   requiresApiKey?: boolean,
+   /** Pass the whole JSON response to serpExtractor instead of resultObjectKey. */
+   useFullResponse?: boolean,
+   /** POST /v1/do can answer how:"working" with an ask token. Follow it until the result is ready. */
+   pollWhileWorking?: boolean,
+   /** Per-request timeout. Learning a route can take minutes. */
+   timeoutMs?: number,
    /** Whether this scraper API handles its own pagination (e.g. num=100) and should bypass the app's pagination logic */
    nativePagination?: boolean,
    /** Set your own custom HTTP header properties when making the scraper API request.
@@ -270,6 +280,10 @@ interface ScraperSettings {
    headers?(keyword:KeywordType, settings: SettingsType): Object,
    /** Construct the API URL for scraping the data through your Scraper's API */
    scrapeURL?(keyword:KeywordType, settings:SettingsType, countries:countryData, pagination?: ScraperPagination): string,
+   /** When set, the client POSTs this JSON body to scrapeURL instead of GET. */
+   scrapeBody?(keyword:KeywordType, settings:SettingsType, countries:countryData, pagination?: ScraperPagination): string | Record<string, unknown>,
+   /** Extra headers for a POST body. Used to sign a request to a local Unbrowse node. */
+   signHeaders?(url: string, body: string): Promise<Record<string, string>>,
    /** Custom function to extract the serp result from the scraped data. The extracted data should be @return {scraperExtractedItem[]} */
    serpExtractor?(content:string): scraperExtractedItem[],
 }

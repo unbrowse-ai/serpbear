@@ -96,11 +96,63 @@ export const getScraperClient = (
       const axiosClient = axios.create(axiosConfig);
       const p = pagination || { start: 0, num: PAGE_SIZE };
       client = axiosClient.get(`https://www.google.com/search?num=${p.num}&start=${p.start}&q=${encodeURI(keyword.keyword)}`);
+   } else if (scraper && scraper.scrapeBody) {
+      const rawBody = scraper.scrapeBody(keyword, settings, countries, pagination);
+      client = postScraperJson(apiURL, headers, rawBody, scraper);
    } else {
       client = fetch(apiURL, { method: 'GET', headers });
    }
 
    return client;
+};
+
+/**
+ * POST a scraper body. Unbrowse's /v1/do may answer how:"working" plus an ask token while it learns;
+ * that reply is followed until the node returns the search result or the timeout runs out.
+ */
+const postScraperJson = (
+   apiURL: string,
+   headers: Record<string, string>,
+   rawBody: string | Record<string, unknown>,
+   scraper: ScraperSettings,
+): Promise<Response> => {
+   const timeoutMs = scraper.timeoutMs || 0;
+   const send = async (payload: string) => {
+      const signed = scraper.signHeaders ? await scraper.signHeaders(apiURL, payload) : {};
+      const signal = timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+         ? AbortSignal.timeout(timeoutMs)
+         : undefined;
+      return fetch(apiURL, {
+         method: 'POST',
+         headers: { ...headers, ...signed },
+         body: payload,
+         signal,
+      });
+   };
+
+   return (async () => {
+      const first = typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody);
+      let response = await send(first);
+      if (!scraper.pollWhileWorking) return response;
+      const deadline = Date.now() + (timeoutMs || 330000);
+      const session = typeof rawBody === 'object' && rawBody && typeof rawBody.session === 'string' ? rawBody.session : '';
+      const waitMs = typeof rawBody === 'object' && rawBody ? rawBody.wait_ms : undefined;
+      for (let attempt = 0; attempt < 6 && Date.now() < deadline; attempt += 1) {
+         if (!response || response.ok === false || typeof response.clone !== 'function') return response;
+         let parsed: any = null;
+         try {
+            parsed = await response.clone().json();
+         } catch (error) {
+            return response;
+         }
+         if (!parsed || parsed.how !== 'working' || typeof parsed.ask !== 'string' || !parsed.ask) return response;
+         const followUp: Record<string, unknown> = { ask: parsed.ask };
+         if (session) followUp.session = session;
+         if (waitMs) followUp.wait_ms = waitMs;
+         response = await send(JSON.stringify(followUp));
+      }
+      return response;
+   })();
 };
 
 /**
@@ -114,9 +166,25 @@ const scrapeSinglePage = async (
 ): Promise<PageScrapeResult> => {
    const scraperType = settings?.scraper_type || '';
    const scraperClient = getScraperClient(keyword, settings, scraperObj, pagination);
-   if (!scraperClient) { return { results: [], error: 'No scraper client available' }; }
+   if (!scraperClient) {
+      const why = scraperObj?.id === 'unbrowse'
+         ? 'Unbrowse node URL is missing or not an http(s) address'
+         : 'No scraper client available';
+      return { results: [], error: why };
+   }
    try {
-      const res = scraperType === 'proxy' && settings.proxy ? await scraperClient : await scraperClient.then((result:any) => result.json());
+      const resolved: any = await scraperClient;
+      if (scraperObj?.useFullResponse) {
+         if (resolved && resolved.ok === false) {
+            const body = await resolved.json().catch(() => ({}));
+            const msg = (body && (body.error || body.message)) || `Unbrowse returned HTTP ${resolved.status}`;
+            return { results: [], error: typeof msg === 'string' ? msg : 'Unbrowse request failed' };
+         }
+         const res = typeof resolved.json === 'function' ? await resolved.json() : resolved;
+         const extracted = scraperObj.serpExtractor ? scraperObj.serpExtractor(JSON.stringify(res)) : [];
+         return { results: extracted.map((item, i) => ({ ...item, position: pagination.start + i + 1 })) };
+      }
+      const res = scraperType === 'proxy' && settings.proxy ? resolved : await resolved.json();
       const scraperResult = scraperObj?.resultObjectKey && res[scraperObj.resultObjectKey] ? res[scraperObj.resultObjectKey] : '';
       const scrapeResult: string = (scraperResult || res.data || res.html || res.results || '');
       if (res && scrapeResult) {
@@ -125,7 +193,10 @@ const scrapeSinglePage = async (
       }
       return { results: [], error: `Empty response from ${scraperType || 'scraper'}` };
    } catch (error:any) {
-      const msg = error?.message || 'Unknown scraping error';
+      let msg = error?.message || 'Unknown scraping error';
+      if (scraperObj?.id === 'unbrowse' && /fetch failed|ECONNREFUSED|network|timeout|aborted/i.test(msg)) {
+         msg = `Could not reach the Unbrowse node (${msg}). Start it with \`unbrowse start\` and check the node URL.`;
+      }
       console.log('[ERROR] Scraping page', pagination.page, 'for keyword:', keyword.keyword, msg);
       return { results: [], error: msg };
    }
@@ -222,13 +293,16 @@ export const scrapeKeywordWithStrategy = async (
 
    const allScrapedResults: SearchResult[] = [];
    let pageErrors = 0;
+   let lastPageError = '';
    let totalPagesAttempted = pagesToScrape.length;
    for (const pageNum of pagesToScrape) {
       const pagination: ScraperPagination = { start: (pageNum - 1) * PAGE_SIZE, num: PAGE_SIZE, page: pageNum };
       // eslint-disable-next-line no-await-in-loop
       const pageResult = await scrapeSinglePage(keyword, settings, scraperObj, pagination);
-      const errTag = pageResult.error ? ` (error: ${pageResult.error})` : '';
-      if (pageResult.error) { pageErrors += 1; }
+      if (pageResult.error) {
+         pageErrors += 1;
+         lastPageError = pageResult.error;
+      }
       if (pageResult.results.length > 0) { allScrapedResults.push(...pageResult.results); }
    }
 
@@ -244,7 +318,10 @@ export const scrapeKeywordWithStrategy = async (
             // eslint-disable-next-line no-await-in-loop
             const pageResult = await scrapeSinglePage(keyword, settings, scraperObj, pagination);
             totalPagesAttempted += 1;
-            if (pageResult.error) { pageErrors += 1; }
+            if (pageResult.error) {
+               pageErrors += 1;
+               lastPageError = pageResult.error;
+            }
             if (pageResult.results.length > 0) {
                allScrapedResults.push(...pageResult.results);
                // Stop early if domain is found on this page
@@ -259,7 +336,7 @@ export const scrapeKeywordWithStrategy = async (
 
    if (allScrapedResults.length === 0) {
       const errorMsg = pageErrors > 0
-         ? `Scraper failed on all ${pageErrors} pages for ${keyword.keyword}`
+         ? `Scraper failed on all ${pageErrors} pages for ${keyword.keyword}${lastPageError ? `: ${lastPageError}` : ''}`
          : `No search results found on any of the ${totalPagesAttempted} scraped pages`;
       return { ...errorResult, error: errorMsg };
    }
@@ -313,7 +390,21 @@ export const scrapeKeywordFromGoogle = async (keyword:KeywordType, settings:Sett
 
    let scraperError:any = null;
    try {
-      const res = scraperType === 'proxy' && settings.proxy ? await scraperClient : await scraperClient.then((result:any) => result.json());
+      const resolved: any = await scraperClient;
+      if (scraperObj?.useFullResponse) {
+         if (resolved && resolved.ok === false) {
+            const body = await resolved.json().catch(() => ({}));
+            const msg = (body && (body.error || body.message)) || `Unbrowse returned HTTP ${resolved.status}`;
+            throw new Error(typeof msg === 'string' ? msg : 'Unbrowse request failed');
+         }
+         const full = typeof resolved.json === 'function' ? await resolved.json() : resolved;
+         const extracted = scraperObj.serpExtractor ? scraperObj.serpExtractor(JSON.stringify(full)) : [];
+         const serp = getSerp(keyword.domain, extracted, subdomainMatching);
+         refreshedResults = { ID: keyword.ID, keyword: keyword.keyword, position: serp.position, url: serp.url, result: extracted, error: false };
+         console.log('[SERP]: ', keyword.keyword, serp.position, serp.url);
+         return refreshedResults;
+      }
+      const res = scraperType === 'proxy' && settings.proxy ? resolved : await resolved.json();
       const scraperResult = scraperObj?.resultObjectKey && res[scraperObj.resultObjectKey] ? res[scraperObj.resultObjectKey] : '';
       const scrapeResult:string = (scraperResult || res.data || res.html || res.results || '');
       if (res && scrapeResult) {
@@ -327,7 +418,7 @@ export const scrapeKeywordFromGoogle = async (keyword:KeywordType, settings:Sett
          throw new Error(res);
       }
    } catch (error:any) {
-      refreshedResults.error = scraperError || 'Unknown Error';
+      refreshedResults.error = scraperError || error?.message || 'Unknown Error';
       if (settings.scraper_type === 'proxy' && error && error.response && error.response.statusText) {
          refreshedResults.error = `[${error.response.status}] ${error.response.statusText}`;
       } else if (settings.scraper_type === 'proxy' && error) {
