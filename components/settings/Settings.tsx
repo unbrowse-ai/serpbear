@@ -18,7 +18,7 @@ type SettingsError = {
 }
 
 export const defaultSettings: SettingsType = {
-   scraper_type: 'none',
+   scraper_type: 'unbrowse',
    scrape_delay: 'none',
    scrape_retry: false,
    notification_interval: 'daily',
@@ -61,7 +61,7 @@ const Settings = ({ closeSettings }:SettingsProps) => {
 
    const performUpdate = () => {
       let error: null|SettingsError = null;
-      const { notification_interval, notification_email, notification_email_from, scraper_type, smtp_port, smtp_server, scaping_api } = settings;
+      const { notification_interval, notification_email, notification_email_from, smtp_port, smtp_server } = settings;
       if (notification_interval !== 'never') {
          if (!settings.notification_email) {
             error = { type: 'no_email', msg: 'Insert a Valid Email address' };
@@ -74,25 +74,11 @@ const Settings = ({ closeSettings }:SettingsProps) => {
          }
       }
 
-      const selectedScraper = settings.available_scrapers?.find((scraper) => scraper.value === scraper_type);
-      const needsApiKey = scraper_type !== 'proxy'
-         && scraper_type !== 'none'
-         && scraper_type !== 'unbrowse'
-         && selectedScraper?.requiresApiKey !== false;
-      if (needsApiKey && !scaping_api) {
-         error = { type: 'no_api_key', msg: 'Insert a Valid API Key or Token for the Scraper Service.' };
-      }
-
       if (error) {
          setSettingsError(error);
          setTimeout(() => { setSettingsError(null); }, 3000);
       } else {
-         // Perform Update
-         updateMutate(settings);
-         // If Scraper is updated, refresh the page.
-         if (appSettings.settings === 'none' && scraper_type !== 'none') {
-            window.location.reload();
-         }
+         updateMutate({ ...settings, scraper_type: 'unbrowse' });
       }
    };
 

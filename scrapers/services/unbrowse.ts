@@ -1,4 +1,4 @@
-import { signUnbrowseRequest } from './unbrowseSign';
+import { proveUnbrowseNode, signUnbrowseRequest, verifyUnbrowseReply } from './unbrowseSign';
 
 /** Documented goal that returns organic Google results from a local Unbrowse node. */
 export const GOOGLE_ORGANIC_GOAL = 'Google organic search results for a keyword (titles, urls, snippets, people also ask)';
@@ -6,10 +6,10 @@ export const GOOGLE_ORGANIC_GOAL = 'Google organic search results for a keyword 
 export const DEFAULT_UNBROWSE_URL = 'http://127.0.0.1:7788';
 
 /** The node caps one `do` wait at 300s. Leave a little room for the HTTP call around it. */
-const UNBROWSE_TIMEOUT_MS = 330000;
-const UNBROWSE_WAIT_MS = 300000;
+export const UNBROWSE_TIMEOUT_MS = 330000;
+export const UNBROWSE_WAIT_MS = 300000;
 
-const PREFERRED_KEYS = ['organic_results', 'organic', 'organicResults', 'search_results', 'results', 'items'];
+const PREFERRED_KEYS = ['organic_results', 'organic', 'organicResults', 'search_results', 'results', 'items', 'links'];
 const SKIP_KEYS = new Set([
    'people_also_ask',
    'peopleAlsoAsk',
@@ -20,10 +20,18 @@ const SKIP_KEYS = new Set([
    'ad_results',
    'paid_results',
    'knowledge_graph',
+   'state',
 ]);
 
-export function unbrowseNodeOrigin(settings: SettingsType): string {
-   const raw = (settings.unbrowse_url || process.env.UNBROWSE_URL || DEFAULT_UNBROWSE_URL).trim();
+const NOISE_LINK_TEXT = /^(read more|privacy policy|terms|about|settings|help|feedback|sign in|more results from |next|previous|images|videos|news|shopping|maps|books|flights|finance)$/i;
+
+export function unbrowseNodeOrigin(settings?: Partial<SettingsType>): string {
+   const raw = (
+      settings?.unbrowse_url
+      || process.env.UNBROWSE_NODE
+      || process.env.UNBROWSE_URL
+      || DEFAULT_UNBROWSE_URL
+   ).trim();
    try {
       const parsed = new URL(raw);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
@@ -44,13 +52,17 @@ export function googleSearchURL(keyword: KeywordType, countryData: countryData, 
    return url;
 }
 
+function isGoogleHost(hostname: string): boolean {
+   const lower = hostname.toLowerCase();
+   return lower === 'google.com' || lower.endsWith('.google.com');
+}
+
 function cleanUrl(raw: string): string {
    try {
       const parsed = new URL(raw);
-      const googleHost = parsed.hostname === 'www.google.com' || parsed.hostname.endsWith('.google.com');
-      if (googleHost && parsed.pathname === '/url') {
+      if (isGoogleHost(parsed.hostname) && parsed.pathname === '/url') {
          const target = parsed.searchParams.get('q') || parsed.searchParams.get('url') || '';
-         if (target.startsWith('http')) return target;
+         if (/^https?:\/\//i.test(target)) return target;
       }
    } catch (error) {
       return raw;
@@ -58,14 +70,107 @@ function cleanUrl(raw: string): string {
    return raw;
 }
 
+function isGoogleRedirect(raw: string): boolean {
+   try {
+      const parsed = new URL(raw);
+      return isGoogleHost(parsed.hostname) && (parsed.pathname === '/goto' || parsed.pathname === '/url');
+   } catch (error) {
+      return false;
+   }
+}
+
+function isInternalGoogleUrl(raw: string): boolean {
+   try {
+      const parsed = new URL(raw);
+      if (!isGoogleHost(parsed.hostname)) return false;
+      if (parsed.pathname === '/goto' || parsed.pathname === '/url') return false;
+      return true;
+   } catch (error) {
+      return false;
+   }
+}
+
+function collapseDoubledTitle(rawTitle: string): string {
+   const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+   const words = cleaned.split(' ');
+   if (words.length >= 2 && words.length % 2 === 0) {
+      const half = words.length / 2;
+      const left = words.slice(0, half).join(' ');
+      const right = words.slice(half).join(' ');
+      if (left.toLowerCase() === right.toLowerCase()) {
+         return left;
+      }
+   }
+   return cleaned;
+}
+
+/**
+ * Reconstruct a destination URL and title from Google Search anchor text
+ * such as: "Rust Programming Language Rust Programming Language https://www.rust-lang.org › en-US"
+ * or: "The Rust Programming Language Reddit · r/rust 434.1K+ followers".
+ */
+function parseDomLinkText(text: string): { title: string; url: string } | null {
+   const trimmed = text.replace(/\s+/g, ' ').trim();
+   if (!trimmed || NOISE_LINK_TEXT.test(trimmed)) return null;
+
+   const crumbMatch = trimmed.match(/(https?:\/\/[^\s›]+(?:\s*›\s*[^\s›]+)*)/i);
+   if (crumbMatch && crumbMatch.index !== undefined) {
+      const rawBefore = trimmed.slice(0, crumbMatch.index).trim();
+      const parts = crumbMatch[1].split(/\s*›\s*/).map((p) => p.trim()).filter(Boolean);
+      const basePart = parts[0].replace(/\.{3}$|…$/, '');
+      try {
+         const baseUrl = new URL(basePart);
+         if (isGoogleHost(baseUrl.hostname)) return null;
+         const cleanSegs = parts
+            .slice(1)
+            .filter((seg) => seg && !seg.includes('...') && !seg.includes('…'));
+         const pathPrefix = baseUrl.pathname.replace(/\/+$/, '');
+         const fullPath = cleanSegs.length > 0
+            ? `${pathPrefix}/${cleanSegs.map((s) => encodeURIComponent(s)).join('/')}`
+            : (baseUrl.pathname || '/');
+         const finalUrl = `${baseUrl.origin}${fullPath}`;
+         const title = collapseDoubledTitle(rawBefore || baseUrl.hostname);
+         return { title, url: finalUrl };
+      } catch (error) {
+         return null;
+      }
+   }
+
+   const redditMatch = trimmed.match(/^(.*?)\s+Reddit\s*·\s*(r\/[A-Za-z0-9_]+)/i);
+   if (redditMatch) {
+      const title = collapseDoubledTitle(redditMatch[1] || redditMatch[2]);
+      return { title, url: `https://www.reddit.com/${redditMatch[2]}` };
+   }
+
+   return null;
+}
+
 function rowsFromArray(list: unknown[]): scraperExtractedItem[] {
    const rows: scraperExtractedItem[] = [];
    list.forEach((item) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return;
       const record = item as Record<string, unknown>;
-      const title = typeof record.title === 'string' ? record.title : '';
+      const rawTitle = typeof record.title === 'string' ? record.title.trim() : '';
+      const rawText = typeof record.text === 'string' ? record.text.trim() : '';
       const rawUrl = [record.url, record.link, record.href, record.uri].find((value) => typeof value === 'string') as string | undefined;
-      const url = rawUrl ? cleanUrl(rawUrl) : '';
+      let url = rawUrl ? cleanUrl(rawUrl) : '';
+      let title = rawTitle;
+
+      if (url && isInternalGoogleUrl(url)) return;
+
+      if (url && isGoogleRedirect(url)) {
+         // Google wraps signed-in outbound SERP links as /goto?url=CAES...
+         // Recover the actual organic URL from the breadcrumb embedded in link.text.
+         const parsed = parseDomLinkText(rawText || rawTitle);
+         if (!parsed) return;
+         title = rawTitle || parsed.title;
+         url = parsed.url;
+      } else if (!title && rawText) {
+         if (NOISE_LINK_TEXT.test(rawText)) return;
+         const parsed = parseDomLinkText(rawText);
+         title = parsed ? parsed.title : collapseDoubledTitle(rawText);
+      }
+
       if (!title || !/^https?:\/\//i.test(url)) return;
       let position = rows.length + 1;
       if (typeof record.position === 'number') position = record.position;
@@ -135,7 +240,7 @@ export function extractOrganic(data: unknown): scraperExtractedItem[] {
    const seen = new Set<string>();
    const unique: scraperExtractedItem[] = [];
    out.sort((a, b) => a.position - b.position).forEach((item) => {
-      const key = item.url.replace(/\/+$/, '');
+      const key = item.url.replace(/\/+$/, '').toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
       unique.push(item);
@@ -170,7 +275,7 @@ function failureMessage(body: Record<string, unknown>): string {
  * Map a POST /v1/do reply onto the positions SerpBear stores.
  * `how` of called, learned, or network carries result.data. browse and a failed call are errors.
  */
-export function extractUnbrowseSerp(content: string): scraperExtractedItem[] {
+export function extractUnbrowseSerp(content: string | Record<string, unknown>): scraperExtractedItem[] {
    const body = typeof content === 'string' ? JSON.parse(content) : content;
    if (!body || typeof body !== 'object') {
       throw new Error('Unbrowse returned an empty response');
@@ -196,16 +301,89 @@ export function extractUnbrowseSerp(content: string): scraperExtractedItem[] {
    return items;
 }
 
+/**
+ * Execute a single POST /v1/do call against the local Unbrowse node with mutual proof,
+ * HMAC-SHA256 request signing, response signature verification, and how:"working" polling.
+ */
+export async function executeUnbrowseDo(
+   origin: string,
+   payload: Record<string, unknown>,
+   timeoutMs: number = UNBROWSE_TIMEOUT_MS,
+): Promise<Record<string, unknown>> {
+   const token = (process.env.UNBROWSE_AGENT_TOKEN || '').trim();
+   const apiURL = `${origin}/v1/do`;
+
+   if (token) {
+      await proveUnbrowseNode(token, origin, fetch, timeoutMs);
+   }
+
+   const send = async (bodyObj: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const bodyStr = JSON.stringify(bodyObj);
+      const { headers: sigHeaders, nonce } = signUnbrowseRequest(token, apiURL, bodyStr);
+      const signal = timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+         ? AbortSignal.timeout(timeoutMs)
+         : undefined;
+      const response = await fetch(apiURL, {
+         method: 'POST',
+         headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...sigHeaders,
+         },
+         body: bodyStr,
+         redirect: 'manual',
+         signal,
+      });
+      if (response.status >= 300 && response.status < 400) {
+         throw new Error(`Unbrowse node at ${origin} returned unexpected redirect (${response.status})`);
+      }
+      const rawText = typeof response.text === 'function'
+         ? await response.text()
+         : JSON.stringify(await response.json());
+      if (token && !verifyUnbrowseReply(token, response.status, response.headers, rawText, nonce)) {
+         throw new Error(`Unbrowse node reply signature verification failed for ${apiURL}`);
+      }
+      let parsed: Record<string, unknown> = {};
+      try {
+         parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch (error) {
+         if (!response.ok) {
+            throw new Error(`Unbrowse returned HTTP ${response.status}`);
+         }
+         throw new Error('Unbrowse returned non-JSON response');
+      }
+      if (!response.ok) {
+         const msg = parsed.error || parsed.message || `Unbrowse returned HTTP ${response.status}`;
+         throw new Error(typeof msg === 'string' ? msg : 'Unbrowse request failed');
+      }
+      return parsed;
+   };
+
+   let parsed = await send(payload);
+   const deadline = Date.now() + (timeoutMs || UNBROWSE_TIMEOUT_MS);
+   const session = typeof payload.session === 'string' ? payload.session : '';
+   const waitMs = payload.wait_ms;
+
+   for (let attempt = 0; attempt < 6 && Date.now() < deadline; attempt += 1) {
+      if (parsed.how !== 'working' || typeof parsed.ask !== 'string' || !parsed.ask) {
+         return parsed;
+      }
+      const followUp: Record<string, unknown> = { ask: parsed.ask };
+      if (session) followUp.session = session;
+      if (waitMs) followUp.wait_ms = waitMs;
+      // eslint-disable-next-line no-await-in-loop
+      parsed = await send(followUp);
+   }
+   return parsed;
+}
+
 const unbrowse: ScraperSettings = {
    id: 'unbrowse',
    name: 'Unbrowse (free, local)',
    website: 'unbrowse.ai',
    allowsCity: false,
    requiresApiKey: false,
-   useFullResponse: true,
-   pollWhileWorking: true,
    timeoutMs: UNBROWSE_TIMEOUT_MS,
-   resultObjectKey: 'result',
    scrapeURL: (keyword, settings) => {
       const origin = unbrowseNodeOrigin(settings);
       return origin ? `${origin}/v1/do` : '';
@@ -217,10 +395,6 @@ const unbrowse: ScraperSettings = {
       session: 'serpbear',
       wait_ms: UNBROWSE_WAIT_MS,
    }),
-   signHeaders: (url, body) => {
-      const token = (process.env.UNBROWSE_AGENT_TOKEN || '').trim();
-      return Promise.resolve(signUnbrowseRequest(token, url, body));
-   },
    serpExtractor: extractUnbrowseSerp,
 };
 

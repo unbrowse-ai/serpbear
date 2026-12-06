@@ -1,8 +1,6 @@
 services:
   app:
-    image: towfiqi/serpbear:latest
-    # Build from source instead of pulling the image:
-    # build: .
+    build: .
     restart: unless-stopped
     ports:
       - "${PORT:-3000}:3000"
@@ -13,7 +11,8 @@ services:
       - APIKEY=${APIKEY}
       - SESSION_DURATION=${SESSION_DURATION:-24}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
-      # Optional local Unbrowse node. 127.0.0.1 inside the container is not the host's node.
+      # Local Unbrowse node address. Inside Docker, 127.0.0.1 is the container, not the host.
+      - UNBROWSE_NODE=${UNBROWSE_NODE:-http://127.0.0.1:7788}
       - UNBROWSE_URL=${UNBROWSE_URL:-}
       - UNBROWSE_AGENT_TOKEN=${UNBROWSE_AGENT_TOKEN:-}
       # Optional: Google Search Console integration

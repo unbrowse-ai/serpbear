@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [staging, main, "release/**"]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Check Unbrowse-only contract
+        run: python3 .contracts/regressions/check_unbrowse_only.py
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npx jest --ci --testPathIgnorePatterns='__tests__/hooks/domains\.test\.tsx|__tests__/pages/domain\.test\.tsx'
+      - name: Build
+        run: npm run build

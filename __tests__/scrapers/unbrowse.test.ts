@@ -1,42 +1,39 @@
-import { dummyKeywords } from '../../__mocks__/data';
-import unbrowseScraper, {
-   GOOGLE_ORGANIC_GOAL,
+import allScrapers from '../../scrapers/index';
+import {
+   extractOrganic,
    extractUnbrowseSerp,
-   googleSearchURL,
+   GOOGLE_ORGANIC_GOAL,
    unbrowseNodeOrigin,
 } from '../../scrapers/services/unbrowse';
-import { keccak256, unbrowseRequestMac } from '../../scrapers/services/unbrowseSign';
-import serper from '../../scrapers/services/serper';
-import countries from '../../utils/countries';
+import {
+   expectedNodeProof,
+   keccak256,
+   tokenKey,
+   unbrowseReplyMac,
+   unbrowseRequestMac,
+} from '../../scrapers/services/unbrowseSign';
 import { getScraperClient, scrapeKeywordWithStrategy } from '../../utils/scraper';
 
-jest.mock('cheerio', () => ({
-   load: jest.fn(),
-}));
-
-const keyword = dummyKeywords[0];
-
-const calledReply = {
-   how: 'called',
-   route: { id: 'route_1', site: 'www.google.com', what: GOOGLE_ORGANIC_GOAL },
-   result: {
-      ok: true,
-      ms: 40,
-      data: {
-         organic_results: [
-            { title: 'Other', url: 'https://other.example/a', snippet: 'a', position: 1 },
-            { title: 'Compress', link: 'https://compressimage.io/blog', snippet: 'b', position: 2 },
-            { title: 'Third', url: 'https://third.example/', snippet: 'c' },
-         ],
-         people_also_ask: [
-            { title: 'People also ask', url: 'https://paa.example/q' },
-         ],
-      },
-      error: null,
-   },
+const keyword: KeywordType = {
+   ID: 1,
+   keyword: 'rust programming language',
+   device: 'desktop',
+   country: 'US',
+   domain: 'rust-lang.org',
+   lastUpdated: '',
+   added: '',
+   position: 0,
+   volume: 0,
+   sticky: false,
+   history: {},
+   lastResult: [],
+   url: '',
+   tags: [],
+   updating: false,
+   lastUpdateError: false,
 };
 
-const settings = {
+const settings: SettingsType = {
    scraper_type: 'unbrowse',
    unbrowse_url: '',
    notification_interval: 'never',
@@ -49,201 +46,185 @@ const settings = {
    search_console_client_email: '',
    search_console_private_key: '',
    keywordsColumns: [],
-   scrape_strategy: 'basic' as const,
+   scrape_strategy: 'basic',
 };
 
-function hex(bytes: Uint8Array): string {
-   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function mockJsonResponse(body: unknown, status: number = 200, headers: Record<string, string> = {}) {
+   const text = JSON.stringify(body);
+   return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: {
+         get: (k: string) => headers[k.toLowerCase()] || headers[k] || null,
+      },
+      text: async () => text,
+      json: async () => body,
+   };
 }
 
-function requestInit(index = 0): { body?: string, method?: string, headers?: Record<string, string> } {
-   return (fetchMock.mock.calls[index][1] || {}) as { body?: string, method?: string, headers?: Record<string, string> };
-}
-
-async function readBody(client: Promise<unknown>): Promise<{ how?: string }> {
-   const response = await client as { json: () => Promise<{ how?: string }> };
-   return response.json();
-}
-
-describe('Unbrowse scraper', () => {
-   const previousToken = process.env.UNBROWSE_AGENT_TOKEN;
-   const previousUrl = process.env.UNBROWSE_URL;
+describe('Unbrowse-only scraper', () => {
+   const origFetch = global.fetch;
+   const origEnv = { ...process.env };
 
    beforeEach(() => {
-      fetchMock.resetMocks();
       delete process.env.UNBROWSE_AGENT_TOKEN;
+      delete process.env.UNBROWSE_NODE;
       delete process.env.UNBROWSE_URL;
    });
 
-   afterAll(() => {
-      if (previousToken === undefined) delete process.env.UNBROWSE_AGENT_TOKEN;
-      else process.env.UNBROWSE_AGENT_TOKEN = previousToken;
-      if (previousUrl === undefined) delete process.env.UNBROWSE_URL;
-      else process.env.UNBROWSE_URL = previousUrl;
+   afterEach(() => {
+      global.fetch = origFetch;
+      process.env = { ...origEnv };
    });
 
-   it('maps a mocked called reply onto title, url, and position, and skips people also ask', () => {
-      const extracted = extractUnbrowseSerp(JSON.stringify(calledReply));
-      expect(extracted).toEqual([
-         { title: 'Other', url: 'https://other.example/a', position: 1 },
-         { title: 'Compress', url: 'https://compressimage.io/blog', position: 2 },
-         { title: 'Third', url: 'https://third.example/', position: 3 },
-      ]);
+   it('registers only Unbrowse in scrapers/index.ts', () => {
+      expect(allScrapers.map((s) => s.id)).toEqual(['unbrowse']);
    });
 
-   it('reads parallel title and url arrays from result.data', () => {
-      const extracted = extractUnbrowseSerp(JSON.stringify({
-         how: 'learned',
-         result: {
-            ok: true,
-            data: {
-               titles: ['One', 'Two'],
-               urls: ['https://one.example/', 'https://two.example/'],
-               snippets: ['s1', 's2'],
-            },
-         },
-      }));
-      expect(extracted.map((item) => item.url)).toEqual(['https://one.example/', 'https://two.example/']);
-   });
-
-   it('refuses a browse reply instead of inventing positions', () => {
-      expect(() => extractUnbrowseSerp(JSON.stringify({
-         how: 'browse',
-         site: 'www.google.com',
-         page: 'snapshot',
-         why: 'the page asks for a check',
-      }))).toThrow(/check/);
-   });
-
-   it('refuses a failed call', () => {
-      expect(() => extractUnbrowseSerp(JSON.stringify({
-         how: 'called',
-         result: { ok: false, data: null, error: 'the route needs a value for q' },
-      }))).toThrow(/value for q/);
-   });
-
-   it('posts the documented goal and the known Google search URL', async () => {
-      fetchMock.mockResponseOnce(JSON.stringify(calledReply));
-      const client = getScraperClient(keyword, settings, unbrowseScraper, { start: 0, num: 10, page: 1 });
-      expect(client).not.toBe(false);
-      if (!client) return;
-      const body = await readBody(client);
-      expect(body.how).toBe('called');
-      expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:7788/v1/do');
-      const sent = JSON.parse(String(requestInit().body));
-      expect(sent.goal).toBe(GOOGLE_ORGANIC_GOAL);
-      expect(sent.url).toBe('https://www.google.com/search?q=compress%20image&hl=en&gl=us&num=10');
-      expect(sent.fields).toEqual(['*']);
-      expect(sent.session).toBe('serpbear');
-      expect(requestInit().method).toBe('POST');
-      expect(requestInit().headers?.['x-unbrowse-signature']).toBeUndefined();
-   });
-
-   it('adds start on later pages and keeps num at 10', () => {
-      const url = googleSearchURL(keyword, countries, { start: 10, num: 100, page: 2 });
-      expect(url).toBe('https://www.google.com/search?q=compress%20image&hl=en&gl=us&num=10&start=10');
-   });
-
-   it('follows a working reply and then reads the result', async () => {
-      fetchMock.mockResponseOnce(JSON.stringify({ how: 'working', ask: 'ask-1', phase: 'learning' }));
-      fetchMock.mockResponseOnce(JSON.stringify(calledReply));
-      const client = getScraperClient(keyword, settings, unbrowseScraper, { start: 0, num: 10, page: 1 });
-      if (!client) throw new Error('no client');
-      const body = await readBody(client);
-      expect(body.how).toBe('called');
-      expect(fetchMock.mock.calls).toHaveLength(2);
-      const followUp = JSON.parse(String(requestInit(1).body));
-      expect(followUp).toMatchObject({ ask: 'ask-1', session: 'serpbear' });
-   });
-
-   it('returns the domain position from a mocked node', async () => {
-      fetchMock.mockResponseOnce(JSON.stringify(calledReply));
-      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
-      expect(refreshed).toMatchObject({
-         keyword: 'compress image',
-         position: 2,
-         url: 'https://compressimage.io/blog',
-         error: false,
-      });
-   });
-
-   it('reports a browse reply as a scrape error', async () => {
-      fetchMock.mockResponseOnce(JSON.stringify({
-         how: 'browse',
-         site: 'www.google.com',
-         page: 'snapshot',
-         why: 'the page asks for a check',
-      }));
-      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
-      expect(refreshed && refreshed.error).toEqual(expect.stringContaining('check'));
-   });
-
-   it('surfaces an HTTP error from the node', async () => {
-      fetchMock.mockResponseOnce(JSON.stringify({ error: 'the node refused this request' }), { status: 401 });
-      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
-      expect(refreshed && refreshed.error).toEqual(expect.stringContaining('refused'));
-   });
-
-   it('signs the request when UNBROWSE_AGENT_TOKEN is set', async () => {
-      process.env.UNBROWSE_AGENT_TOKEN = 'local-agent-token';
-      fetchMock.mockResponseOnce(JSON.stringify(calledReply));
-      const client = getScraperClient(keyword, settings, unbrowseScraper, { start: 0, num: 10, page: 1 });
-      if (!client) throw new Error('no client');
-      await client;
-      const headers = requestInit().headers || {};
-      expect(headers['x-unbrowse-key']).toMatch(/^[0-9a-f]{64}$/);
-      expect(headers['x-unbrowse-signature']).toMatch(/^[0-9a-f]{64}$/);
-      expect(headers['x-unbrowse-nonce']).toMatch(/^[0-9a-f]{32}$/);
-      expect(headers.Authorization).toBeUndefined();
-      expect(JSON.stringify(requestInit().body)).not.toContain('local-agent-token');
-   });
-
-   it('uses UNBROWSE_URL and rejects a non-http node address', () => {
-      expect(unbrowseNodeOrigin({ ...settings, unbrowse_url: 'http://localhost:7788/ignored' })).toBe('http://localhost:7788');
+   it('resolves UNBROWSE_NODE, UNBROWSE_URL, settings.unbrowse_url, and rejects non-http(s)', () => {
+      expect(unbrowseNodeOrigin(settings)).toBe('http://127.0.0.1:7788');
       process.env.UNBROWSE_URL = 'http://127.0.0.1:7799';
-      expect(unbrowseNodeOrigin({ ...settings, unbrowse_url: '' })).toBe('http://127.0.0.1:7799');
+      expect(unbrowseNodeOrigin(settings)).toBe('http://127.0.0.1:7799');
+      process.env.UNBROWSE_NODE = 'http://127.0.0.1:7790';
+      expect(unbrowseNodeOrigin(settings)).toBe('http://127.0.0.1:7790');
+      expect(unbrowseNodeOrigin({ ...settings, unbrowse_url: 'http://localhost:8888/ignored' })).toBe('http://localhost:8888');
       expect(unbrowseNodeOrigin({ ...settings, unbrowse_url: 'ftp://127.0.0.1:7788' })).toBe('');
    });
 
-   it('still GETs Serper when that scraper is selected', () => {
-      fetchMock.mockResponseOnce('{}');
-      const client = getScraperClient(
-         keyword,
-         { ...settings, scraper_type: 'serper', scaping_api: 'test-key' },
-         serper,
-         { start: 0, num: 10, page: 1 },
-      );
-      expect(client).not.toBe(false);
-      const url = String(fetchMock.mock.calls[0][0]);
-      expect(url.startsWith('https://google.serper.dev/search?')).toBe(true);
-      expect(fetchMock.mock.calls[0][1]?.method).toBe('GET');
+   it('extracts organic results from real Unbrowse DOM links[] with Google /goto redirects', () => {
+      const domData = {
+         title: 'rust programming language - Google Search',
+         text: 'Search Results...',
+         links: [
+            {
+               text: 'Rust Programming Language Rust Programming Language https://www.rust-lang.org › en-US',
+               url: 'https://www.google.com/goto?url=CAESWgHEIkXX',
+            },
+            { text: 'Learn Rust', url: 'https://www.google.com/goto?url=CAESVwHEIkXX' },
+            { text: 'More results from rust-lang.org »', url: 'https://www.google.com/search?q=rust+site:rust-lang.org' },
+            {
+               text: 'Rust (programming language) Wikipedia https://en.wikipedia.org › wiki › Rust_(programming_l...',
+               url: 'https://www.google.com/goto?url=CAESdAHEIkXX',
+            },
+            { text: 'Read more', url: 'https://www.google.com/goto?url=CAES4wEB' },
+            {
+               text: 'The Rust Programming Language Reddit · r/rust 434.1K+ followers',
+               url: 'https://www.google.com/goto?url=CAESWQHE',
+            },
+         ],
+      };
+      const items = extractOrganic(domData);
+      expect(items).toEqual([
+         { title: 'Rust Programming Language', url: 'https://www.rust-lang.org/en-US', position: 1 },
+         { title: 'Rust (programming language) Wikipedia', url: 'https://en.wikipedia.org/wiki', position: 2 },
+         { title: 'The Rust Programming Language', url: 'https://www.reddit.com/r/rust', position: 3 },
+      ]);
    });
 
-   it('matches the node signing inputs', () => {
-      expect(hex(keccak256(new Uint8Array()))).toBe('c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
-      expect(hex(keccak256(Uint8Array.from(Buffer.from('abc', 'utf8'))))).toBe('4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45');
-      expect(unbrowseRequestMac('tok', 'POST', '127.0.0.1:7788', '/v1/do', '{"a":1}', 1700000000, 'abc'))
-         .toBe('39df4daf69ddba828a3d108b1e53fb778203e30bacec2982c836f0c2042d2dc3');
+   it('extracts organic results from structured organic_results arrays and skips ads/PAA', () => {
+      const items = extractUnbrowseSerp({
+         how: 'called',
+         result: {
+            ok: true,
+            data: {
+               ads: [{ title: 'Ad', url: 'https://ad.example' }],
+               people_also_ask: [{ title: 'PAA', url: 'https://paa.example' }],
+               organic_results: [
+                  { title: 'Rust', url: 'https://www.google.com/url?q=https://www.rust-lang.org/' },
+                  { title: 'Wiki', link: 'https://en.wikipedia.org/wiki/Rust' },
+               ],
+            },
+         },
+      });
+      expect(items).toEqual([
+         { title: 'Rust', url: 'https://www.rust-lang.org/', position: 1 },
+         { title: 'Wiki', url: 'https://en.wikipedia.org/wiki/Rust', position: 2 },
+      ]);
    });
-});
 
-const describeLive = process.env.UNBROWSE_LIVE === '1' ? describe : describe.skip;
+   it('performs /v1/node/proof challenge, signs request, and verifies x-unbrowse-reply when token is set', async () => {
+      const token = 'test-agent-token-xyz';
+      process.env.UNBROWSE_AGENT_TOKEN = token;
+      const calls: { url: string; init: any }[] = [];
+      global.fetch = jest.fn(async (input: any, init: any) => {
+         const url = String(input);
+         calls.push({ url, init });
+         if (url.includes('/v1/node/proof')) {
+            const u = new URL(url);
+            const chHex = u.searchParams.get('challenge') || '';
+            expect(u.searchParams.get('key')).toBe(tokenKey(token));
+            const chBytes = Uint8Array.from(Buffer.from(chHex, 'hex'));
+            return mockJsonResponse({ agent: expectedNodeProof(token, 7788, chBytes) });
+         }
+         const nonce = init.headers['x-unbrowse-nonce'];
+         const replyBody = {
+            how: 'called',
+            result: {
+               ok: true,
+               data: { organic_results: [{ title: 'Rust', url: 'https://www.rust-lang.org/' }] },
+            },
+         };
+         const raw = JSON.stringify(replyBody);
+         return mockJsonResponse(replyBody, 200, {
+            'x-unbrowse-reply': unbrowseReplyMac(token, 200, raw, nonce),
+         });
+      }) as any;
 
-describeLive('Unbrowse live node', () => {
-   it('reads organic results when the node is reachable', async () => {
-      fetchMock.disableMocks();
-      const base = process.env.UNBROWSE_URL || 'http://127.0.0.1:7788';
-      try {
-         const health = await fetch(`${base}/v1/health`, { signal: AbortSignal.timeout(2000) });
-         expect(health.ok).toBe(true);
-         const refreshed = await scrapeKeywordWithStrategy(
-            { ...keyword, keyword: 'serpbear' },
-            { ...settings, unbrowse_url: base },
-         );
-         expect(refreshed && refreshed.error).toBe(false);
-         expect(refreshed && refreshed.result.some((item) => item.url && !item.skipped)).toBe(true);
-      } finally {
-         fetchMock.enableMocks();
+      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
+      expect(refreshed).not.toBe(false);
+      if (refreshed) {
+         expect(refreshed.error).toBe(false);
+         expect(refreshed.position).toBe(1);
+         expect(refreshed.url).toBe('https://www.rust-lang.org/');
       }
-   }, 360000);
+      expect(calls).toHaveLength(2);
+      expect(calls[0].url).toContain('/v1/node/proof?');
+      expect(calls[1].url).toBe('http://127.0.0.1:7788/v1/do');
+      expect(JSON.parse(calls[1].init.body).goal).toBe(GOOGLE_ORGANIC_GOAL);
+   });
+
+   it('rejects responses with missing/invalid x-unbrowse-reply when token is set', async () => {
+      const token = 'test-agent-token-xyz';
+      process.env.UNBROWSE_AGENT_TOKEN = token;
+      global.fetch = jest.fn(async (input: any) => {
+         const url = String(input);
+         if (url.includes('/v1/node/proof')) {
+            const u = new URL(url);
+            const chBytes = Uint8Array.from(Buffer.from(u.searchParams.get('challenge') || '', 'hex'));
+            return mockJsonResponse({ agent: expectedNodeProof(token, 7788, chBytes) });
+         }
+         return mockJsonResponse({ how: 'called', result: { ok: true, data: {} } }, 200, {
+            'x-unbrowse-reply': '0'.repeat(64),
+         });
+      }) as any;
+
+      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
+      expect(refreshed && refreshed.error).toContain('signature verification failed');
+   });
+
+   it('follows how:working polling and fails cleanly on how:browse', async () => {
+      let step = 0;
+      global.fetch = jest.fn(async () => {
+         step += 1;
+         if (step === 1) return mockJsonResponse({ how: 'working', ask: 'ask-1' });
+         return mockJsonResponse({ how: 'browse', why: 'captcha shown' });
+      }) as any;
+
+      const refreshed = await scrapeKeywordWithStrategy(keyword, settings);
+      expect(step).toBe(2);
+      expect(refreshed && refreshed.error).toContain('captcha shown');
+   });
+
+   it('returns false from getScraperClient for invalid node URL and verifies deterministic Keccak/HMAC', () => {
+      expect(getScraperClient(keyword, { ...settings, unbrowse_url: 'ftp://bad' })).toBe(false);
+      expect(Buffer.from(keccak256(new Uint8Array())).toString('hex')).toBe(
+         'c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+      );
+      expect(Buffer.from(keccak256(Uint8Array.from(Buffer.from('abc', 'utf8')))).toString('hex')).toBe(
+         '4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45',
+      );
+      expect(unbrowseRequestMac('tok', 'POST', '127.0.0.1:7788', '/v1/do', '{"a":1}', 1700000000, 'abc')).toBe(
+         '39df4daf69ddba828a3d108b1e53fb778203e30bacec2982c836f0c2042d2dc3',
+      );
+   });
 });

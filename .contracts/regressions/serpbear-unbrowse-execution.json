@@ -1,0 +1,28 @@
+{
+  "claim": "Built SerpBear server defaults to unbrowse and fetches live organic SERP results from local unbrowse-node",
+  "test": [
+    "python3",
+    ".contracts/regressions/check_live_e2e.py"
+  ],
+  "requires": [
+    "serpbear-unbrowse-source"
+  ],
+  "uses_evidence_from": [
+    "serpbear-unbrowse-source"
+  ],
+  "inputs": [
+    "scrapers/**",
+    "utils/**",
+    "pages/api/**"
+  ],
+  "role": "execution",
+  "against": "c5ec47ab",
+  "verifier_inputs": [
+    ".contracts/regressions/check_live_e2e.py"
+  ],
+  "qualified": {
+    "at": "2026-12-06T13:00:56.948727+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
