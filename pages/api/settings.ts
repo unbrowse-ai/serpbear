@@ -42,7 +42,6 @@ const updateSettings = async (req: NextApiRequest, res: NextApiResponse<Settings
    }
    try {
       const cryptr = new Cryptr(process.env.SECRET as string);
-      const scaping_api = settings.scaping_api ? cryptr.encrypt(settings.scaping_api.trim()) : '';
       const smtp_password = settings.smtp_password ? cryptr.encrypt(settings.smtp_password.trim()) : '';
       const search_console_client_email = settings.search_console_client_email ? cryptr.encrypt(settings.search_console_client_email.trim()) : '';
       const search_console_private_key = settings.search_console_private_key ? cryptr.encrypt(settings.search_console_private_key.trim()) : '';
@@ -53,7 +52,7 @@ const updateSettings = async (req: NextApiRequest, res: NextApiResponse<Settings
 
       const securedSettings = {
          ...settings,
-         scaping_api,
+         scraper_type: 'unbrowse',
          smtp_password,
          search_console_client_email,
          search_console_private_key,
@@ -64,7 +63,7 @@ const updateSettings = async (req: NextApiRequest, res: NextApiResponse<Settings
       };
 
       await writeFile(`${process.cwd()}/data/settings.json`, JSON.stringify(securedSettings), { encoding: 'utf-8' });
-      return res.status(200).json({ settings });
+      return res.status(200).json({ settings: { ...settings, scraper_type: 'unbrowse' } });
    } catch (error) {
       console.log('[ERROR] Updating App Settings. ', error);
       return res.status(200).json({ error: 'Error Updating Settings!' });
@@ -91,7 +90,7 @@ const safeReadJSON = async (filePath: string, fallback: any): Promise<any> => {
 export const getAppSettings = async () : Promise<SettingsType> => {
    const screenshotAPIKey = process.env.SCREENSHOT_API || '69408-serpbear';
    const defaultSettings: SettingsType = {
-      scraper_type: 'none',
+      scraper_type: 'unbrowse',
       notification_interval: 'never',
       notification_email: '',
       notification_email_from: '',
@@ -117,7 +116,6 @@ export const getAppSettings = async () : Promise<SettingsType> => {
    let decryptedSettings = settings;
    try {
       const cryptr = new Cryptr(process.env.SECRET as string);
-      const scaping_api = settings.scaping_api ? cryptr.decrypt(settings.scaping_api) : '';
       const smtp_password = settings.smtp_password ? cryptr.decrypt(settings.smtp_password) : '';
       const search_console_client_email = settings.search_console_client_email ? cryptr.decrypt(settings.search_console_client_email) : '';
       const search_console_private_key = settings.search_console_private_key ? cryptr.decrypt(settings.search_console_private_key) : '';
@@ -128,7 +126,7 @@ export const getAppSettings = async () : Promise<SettingsType> => {
 
       decryptedSettings = {
          ...settings,
-         scaping_api,
+         scraper_type: 'unbrowse',
          smtp_password,
          search_console_client_email,
          search_console_private_key,

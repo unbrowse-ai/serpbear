@@ -24,11 +24,11 @@ const SingleDomain: NextPage = () => {
    const [showDomainSettings, setShowDomainSettings] = useState(false);
    const [showSettings, setShowSettings] = useState(false);
    const [keywordSPollInterval, setKeywordSPollInterval] = useState<undefined|number>(undefined);
-   const { data: appSettingsData, isLoading: isAppSettingsLoading } = useFetchSettings();
+   const { data: appSettingsData } = useFetchSettings();
    const { data: domainsData } = useFetchDomains(router);
    const appSettings: SettingsType = appSettingsData?.settings || {};
-   const { scraper_type = '', available_scrapers = [] } = appSettings;
-   const activeScraper = useMemo(() => available_scrapers.find((scraper) => scraper.value === scraper_type), [scraper_type, available_scrapers]);
+   const { available_scrapers = [] } = appSettings;
+   const activeScraper = useMemo(() => available_scrapers.find((scraper) => scraper.value === 'unbrowse'), [available_scrapers]);
 
    const activDomain: DomainType|null = useMemo(() => {
       let active:DomainType|null = null;
@@ -49,11 +49,6 @@ const SingleDomain: NextPage = () => {
 
    return (
       <div className="Domain ">
-         {((!scraper_type || (scraper_type === 'none')) && !isAppSettingsLoading) && (
-               <div className=' p-3 bg-red-600 text-white text-sm text-center'>
-                  A Scrapper/Proxy has not been set up Yet. Open Settings to set it up and start using the app.
-               </div>
-         )}
          {activDomain && activDomain.domain
          && <Head>
                <title>{`${activDomain.domain} - SerpBear` } </title>

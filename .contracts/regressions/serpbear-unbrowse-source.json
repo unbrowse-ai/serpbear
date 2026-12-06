@@ -1,0 +1,28 @@
+{
+  "claim": "Zero legacy scrapers/deps/refs in serpbear, default=unbrowse, mutual auth, governance present",
+  "test": [
+    "python3",
+    ".contracts/regressions/check_unbrowse_only.py"
+  ],
+  "inputs": [
+    "scrapers/**",
+    "utils/**",
+    "pages/**",
+    "components/**",
+    "package.json",
+    "cron.js",
+    "types.d.ts",
+    "AGENTS.md",
+    ".github/workflows/main-source-guard.yml"
+  ],
+  "role": "source",
+  "against": "c5ec47ab",
+  "verifier_inputs": [
+    ".contracts/regressions/check_unbrowse_only.py"
+  ],
+  "qualified": {
+    "at": "2026-12-06T13:00:55.749320+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

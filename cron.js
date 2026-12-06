@@ -17,7 +17,7 @@ const INTERNAL_BASE_URL = getInternalBaseURL();
 
 const getAppSettings = async () => {
    const defaultSettings = {
-      scraper_type: 'none',
+      scraper_type: 'unbrowse',
       notification_interval: 'never',
       notification_email: '',
       smtp_server: '',
@@ -45,9 +45,8 @@ const getAppSettings = async () => {
 
          try {
             const cryptr = new Cryptr(process.env.SECRET);
-            const scaping_api = settings.scaping_api ? cryptr.decrypt(settings.scaping_api) : '';
             const smtp_password = settings.smtp_password ? cryptr.decrypt(settings.smtp_password) : '';
-            decryptedSettings = { ...settings, scaping_api, smtp_password };
+            decryptedSettings = { ...settings, scraper_type: 'unbrowse', smtp_password };
          } catch (error) {
             console.log('Error Decrypting Settings API Keys!');
          }

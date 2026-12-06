@@ -2,7 +2,6 @@ import React from 'react';
 import { useClearFailedQueue } from '../../services/settings';
 import Icon from '../common/Icon';
 import SelectField, { SelectionOption } from '../common/SelectField';
-import SecretField from '../common/SecretField';
 import ToggleField from '../common/ToggleField';
 
 type ScraperSettingsProps = {
@@ -14,7 +13,7 @@ type ScraperSettingsProps = {
    updateSettings: Function,
 }
 
-const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSettingsProps) => {
+const ScraperSettings = ({ settings, updateSettings }: ScraperSettingsProps) => {
    const { mutate: clearFailedMutate, isLoading: clearingQueue } = useClearFailedQueue(() => {});
 
    const scrapingOptions: SelectionOption[] = [
@@ -44,44 +43,17 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
    const paginationLimitOptions: SelectionOption[] = Array.from({ length: 10 }, (_, i) => (
       { label: `${i + 1} Page${i > 0 ? 's' : ''}`, value: String(i + 1) }
    ));
-   const allScrapers = settings.available_scrapers ? settings.available_scrapers : [];
-   const scraperOptions: SelectionOption[] = [{ label: 'None', value: 'none' }, ...allScrapers];
-   const selectedScraper = allScrapers.find((scraper) => scraper.value === settings.scraper_type);
-   const needsApiKey = !!settings.scraper_type
-      && settings.scraper_type !== 'none'
-      && settings.scraper_type !== 'proxy'
-      && settings.scraper_type !== 'unbrowse'
-      && selectedScraper?.requiresApiKey !== false;
    const labelStyle = 'mb-2 font-semibold inline-block text-sm text-gray-700 capitalize';
 
    return (
       <div>
-      <div className='settings__content styled-scrollbar p-6 text-sm'>
-
-         <div className="settings__section__select mb-5">
-            <SelectField
-            label='Scraping Method'
-            options={scraperOptions}
-            selected={[settings.scraper_type || 'none']}
-            defaultLabel="Select Scraper"
-            updateField={(updatedTime:[string]) => updateSettings('scraper_type', updatedTime[0])}
-            multiple={false}
-            rounded={'rounded'}
-            minWidth={220}
-            />
-         </div>
-         {needsApiKey && (
-            <div className="settings__section__secret mb-5">
-               <SecretField
-               label='Scraper API Key or Token'
-               placeholder={'API Key/Token'}
-               value={settings?.scaping_api || ''}
-               hasError={settingsError?.type === 'no_api_key'}
-               onChange={(value:string) => updateSettings('scaping_api', value)}
-               />
+         <div className='settings__content styled-scrollbar p-6 text-sm'>
+            <div className="settings__section__input mb-5">
+               <label className={labelStyle}>SERP Engine</label>
+               <div className="w-full p-2 border border-gray-200 rounded bg-gray-50 text-xs font-medium text-gray-800">
+                  Unbrowse (free, local)
+               </div>
             </div>
-         )}
-         {settings.scraper_type === 'unbrowse' && (
             <div className="settings__section__input mb-5">
                <label className={labelStyle}>Unbrowse node URL</label>
                <input
@@ -91,25 +63,10 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                   onChange={(event) => updateSettings('unbrowse_url', event.target.value)}
                />
                <small className="text-gray-500 pt-2 block">
-                  No API key. Leave blank to use UNBROWSE_URL or http://127.0.0.1:7788.
-                  A local agent token, if the node requires one, goes in UNBROWSE_AGENT_TOKEN.
+                  No paid scraper API key required. Leave blank to use UNBROWSE_NODE, UNBROWSE_URL, or http://127.0.0.1:7788.
+                  Set UNBROWSE_AGENT_TOKEN for mutual proof and signed requests.
                </small>
             </div>
-         )}
-         {settings.scraper_type === 'proxy' && (
-            <div className="settings__section__input mb-5">
-               <label className={labelStyle}>Proxy List</label>
-               <textarea
-                  className={`w-full p-2 border border-gray-200 rounded mb-3 text-xs 
-                  focus:outline-none min-h-[160px] focus:border-blue-200 
-                  ${settingsError?.type === 'no_email' ? ' border-red-400 focus:border-red-400' : ''} `}
-                  value={settings?.proxy}
-                  placeholder={'http://122.123.22.45:5049\nhttps://user:password@122.123.22.45:5049'}
-                  onChange={(event) => updateSettings('proxy', event.target.value)}
-               />
-            </div>
-         )}
-         {settings.scraper_type !== 'none' && (
             <div className="settings__section__input mb-5">
                <SelectField
                   label='Scraping Frequency'
@@ -117,14 +74,13 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                   selected={[settings?.scrape_interval || 'daily']}
                   options={scrapingOptions}
                   defaultLabel={'Notification Settings'}
-                  updateField={(updated:string[]) => updated[0] && updateSettings('scrape_interval', updated[0])}
+                  updateField={(updated: string[]) => updated[0] && updateSettings('scrape_interval', updated[0])}
                   rounded='rounded'
                   maxHeight={48}
                   minWidth={220}
                />
-               <small className=' text-gray-500 pt-2 block'>This option requires Server/Docker Instance Restart to take Effect.</small>
+               <small className='text-gray-500 pt-2 block'>This option requires Server/Docker Instance Restart to take Effect.</small>
             </div>
-         )}
             <div className="settings__section__input mb-5">
                <SelectField
                   label='keyword Scrape Delay'
@@ -132,48 +88,46 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                   selected={[settings?.scrape_delay || '0']}
                   options={delayOptions}
                   defaultLabel={'Delay Settings'}
-                  updateField={(updated:string[]) => updated[0] && updateSettings('scrape_delay', updated[0])}
+                  updateField={(updated: string[]) => updated[0] && updateSettings('scrape_delay', updated[0])}
                   rounded='rounded'
                   maxHeight={48}
                   minWidth={220}
                />
-               <small className=' text-gray-500 pt-2 block'>This option requires Server/Docker Instance Restart to take Effect.</small>
+               <small className='text-gray-500 pt-2 block'>This option requires Server/Docker Instance Restart to take Effect.</small>
             </div>
             <div className="settings__section__input mb-5">
                <ToggleField
-               label='Auto Retry Failed Keyword Scrape'
-               value={!!settings?.scrape_retry }
-               onChange={(val) => updateSettings('scrape_retry', val)}
+                  label='Auto Retry Failed Keyword Scrape'
+                  value={!!settings?.scrape_retry}
+                  onChange={(val) => updateSettings('scrape_retry', val)}
                />
             </div>
-            {settings.scraper_type !== 'none' && (
-               <div className="settings__section__select mb-5">
-                  <SelectField
-                     label='Scrape Strategy'
-                     options={strategyOptions}
-                     selected={[settings?.scrape_strategy || 'basic']}
-                     defaultLabel="Select Strategy"
-                     updateField={(updated:string[]) => updated[0] && updateSettings('scrape_strategy', updated[0])}
-                     multiple={false}
-                     rounded={'rounded'}
-                     minWidth={220}
-                  />
-                  <small className='text-gray-500 pt-2 block'>
-                     {(!settings.scrape_strategy || settings.scrape_strategy === 'basic')
-                        && 'Scrape only the first page (10 results). Fastest, uses least API credits.'}
-                     {settings.scrape_strategy === 'custom' && 'Scrape a fixed number of pages per keyword on every refresh.'}
-                     {settings.scrape_strategy === 'smart' && 'Scrape the page where the keyword was last seen, plus its neighbors.'}
-                  </small>
-               </div>
-            )}
-            {settings.scraper_type !== 'none' && settings.scrape_strategy === 'custom' && (
+            <div className="settings__section__select mb-5">
+               <SelectField
+                  label='Scrape Strategy'
+                  options={strategyOptions}
+                  selected={[settings?.scrape_strategy || 'basic']}
+                  defaultLabel="Select Strategy"
+                  updateField={(updated: string[]) => updated[0] && updateSettings('scrape_strategy', updated[0])}
+                  multiple={false}
+                  rounded={'rounded'}
+                  minWidth={220}
+               />
+               <small className='text-gray-500 pt-2 block'>
+                  {(!settings.scrape_strategy || settings.scrape_strategy === 'basic')
+                     && 'Query only the first page (10 results). Fastest.'}
+                  {settings.scrape_strategy === 'custom' && 'Query a fixed number of pages per keyword on every refresh.'}
+                  {settings.scrape_strategy === 'smart' && 'Query the page where the keyword was last seen, plus its neighbors.'}
+               </small>
+            </div>
+            {settings.scrape_strategy === 'custom' && (
                <div className="settings__section__select mb-5">
                   <SelectField
                      label='Number of Pages to Scrape'
                      options={paginationLimitOptions}
                      selected={[String(settings?.scrape_pagination_limit || 5)]}
                      defaultLabel="Select Page Count"
-                     updateField={(updated:string[]) => updated[0] && updateSettings('scrape_pagination_limit', parseInt(updated[0], 10))}
+                     updateField={(updated: string[]) => updated[0] && updateSettings('scrape_pagination_limit', parseInt(updated[0], 10))}
                      multiple={false}
                      rounded={'rounded'}
                      minWidth={220}
@@ -181,7 +135,7 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                   <small className='text-gray-500 pt-2 block'>Each page returns up to 10 results. 5 pages = top 50 results checked.</small>
                </div>
             )}
-            {settings.scraper_type !== 'none' && settings.scrape_strategy === 'smart' && (
+            {settings.scrape_strategy === 'smart' && (
                <div className="settings__section__input mb-5">
                   <ToggleField
                      label='Full Fallback: Scrape all pages if not found on nearby pages'
@@ -189,7 +143,7 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                      onChange={(val) => updateSettings('scrape_smart_full_fallback', val)}
                   />
                   <small className='text-gray-500 pt-2 block'>
-                     When enabled, all 10 pages will be scraped if the keyword is not found near its last known position.
+                     When enabled, all 10 pages will be queried if the keyword is not found near its last known position.
                   </small>
                </div>
             )}
@@ -197,16 +151,15 @@ const ScraperSettings = ({ settings, settingsError, updateSettings }:ScraperSett
                <div className="settings__section__input mb-5">
                   <label className={labelStyle}>Clear Failed Retry Queue</label>
                   <button
-                  onClick={() => clearFailedMutate()}
-                  className=' py-3 px-5 w-full rounded cursor-pointer bg-gray-100 text-gray-800
-                  font-semibold text-sm hover:bg-gray-200'>
+                     onClick={() => clearFailedMutate()}
+                     className='py-3 px-5 w-full rounded cursor-pointer bg-gray-100 text-gray-800 font-semibold text-sm hover:bg-gray-200'>
                      {clearingQueue && <Icon type="loading" size={14} />} Clear Failed Queue
-                       ({settings.failed_queue?.length || 0} Keywords)
+                     ({settings.failed_queue?.length || 0} Keywords)
                   </button>
                </div>
             )}
+         </div>
       </div>
-   </div>
    );
 };
 

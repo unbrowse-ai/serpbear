@@ -20,12 +20,11 @@ const Domains: NextPage = () => {
    const [showSettings, setShowSettings] = useState(false);
    const [showAddDomain, setShowAddDomain] = useState(false);
    const [domainThumbs, setDomainThumbs] = useState<thumbImages>({});
-   const { data: appSettingsData, isLoading: isAppSettingsLoading } = useFetchSettings();
+   const { data: appSettingsData } = useFetchSettings();
    const { data: domainsData, isLoading } = useFetchDomains(router, true);
    const { data: migrationStatus } = useCheckMigrationStatus();
 
    const appSettings:SettingsType = appSettingsData?.settings || {};
-   const { scraper_type = '' } = appSettings;
 
    const totalKeywords = useMemo(() => {
       let keywords = 0;
@@ -75,11 +74,6 @@ const Domains: NextPage = () => {
 
    return (
       <div data-testid="domains" className="Domain flex flex-col min-h-screen">
-         {((!scraper_type || (scraper_type === 'none')) && !isAppSettingsLoading) && (
-               <div className=' p-3 bg-red-600 text-white text-sm text-center'>
-                  A Scrapper/Proxy has not been set up Yet. Open Settings to set it up and start using the app.
-               </div>
-         )}
          {migrationStatus?.hasMigrations && (
                <div className=' p-3 bg-black text-white text-sm text-center'>
                   You need to Update your database. Stop Serpbear and run this command to update your database:
